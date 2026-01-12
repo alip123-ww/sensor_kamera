@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Universe V11 - Mystic & Atomic</title>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #000005; font-family: 'Segoe UI', sans-serif; }
+        canvas { display: block; }
+        
+        /* UI FIX */
+        #ui-container {
+            position: absolute; bottom: 20px; left: 20px;
+            pointer-events: none; z-index: 20;
+            display: flex; flex-direction: column; gap: 10px;
+            align-items: flex-start;
+        }
+
+        h1 {
+            position: absolute; top: 10px; left: 50%; transform: translateX(-50%);
+            margin: 0; font-size: 1.2rem; letter-spacing: 4px; color: rgba(255,255,255,0.8);
+            text-transform: uppercase; text-shadow: 0 0 10px rgba(0,200,255,0.5);
+            pointer-events: none;
+        }
+
+        #status-pill {
+            background: rgba(0, 0, 0, 0.7);
+            border: 1px solid rgba(0, 255, 255, 0.3);
+            color: #00e5ff;
+            padding: 8px 16px;
+            border-radius: 20px;
+            font-size: 1rem;
+            font-weight: bold;
+            text-transform: uppercase;
+            box-shadow: 0 0 15px rgba(0, 255, 255, 0.2);
+            backdrop-filter: blur(5px);
+        }
+
+        .controls-mini {
+            background: rgba(0, 0, 0, 0.6);
+            padding: 10px 15px;
+            border-radius: 12px;
+            color: #aaa;
+            font-size: 0.8rem;
+            line-height: 1.6;
+            border-left: 3px solid #00e5ff;
+            backdrop-filter: blur(4px);
+            max-width: 250px;
+        }
+
+        .highlight { color: #fff; font-weight: bold; }
+        
+        #video-container {
+            position: absolute; bottom: 20px; right: 20px;
+            width: 140px; height: 105px; z-index: 10;
+            border-radius: 8px; overflow: hidden;
+            border: 1px solid #444; opacity: 0.6;
+        }
+        video { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
+    </style>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+</head>
+<body>
+
+    <h1>AI Particle Universe V11</h1>
+
+    <div id="ui-container">
+        <div id="status-pill">MENCARI TANGAN...</div>
+        <div class="controls-mini">
+            ✊ <b>Kepal:</b> Saturnus<br>
+            ☝️ <b>1 Jari:</b> Black Hole<br>
+            ✌️ <b>2 Jari:</b> Galaksi Spiral<br>
+            🤟 <b>3 Jari:</b> Atomic Core<br>
+            👌 <b>OK Sign:</b> <span class="highlight" style="color:#00ff88">Mystic Mandala</span><br>
+            🤘 <b>Metal:</b> Warp Drive<br>
+            🖐️ <b>Buka:</b> Matahari
+        </div>
+    </div>
+
+    <div id="video-container">
+        <video id="input-video"></video>
+    </div>
+
+    <script>
+        const PARTICLE_COUNT = 50000;
+        const TRANSITION_SPEED = 0.05;
+        
+        let currentShape = 'solar';
+        let targetRot = { x: 0, y: 0 };
+        let targetPos = { x: 0, y: 0 };
+        let targetScale = 0.8;
+        let time = 0;
+        let mouse = { x: 0, y: 0 };
+
+        // --- SETUP THREE.JS ---
+        const scene = new THREE.Scene();
+        scene.fog = new THREE.FogExp2(0x000000, 0.0006);
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 1, 10000);
+        camera.position.z = 900;
+        const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: "high-performance" });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+        document.body.appendChild(renderer.domElement);
+
+        // --- BACKGROUND STARS ---
+        const starsGeo = new THREE.BufferGeometry();
+        const starsPos = new Float32Array(4000 * 3);
+        for(let i=0; i<4000; i++) {
+            starsPos[i*3] = (Math.random()-0.5)*8000;
+            starsPos[i*3+1] = (Math.random()-0.5)*8000;
+            starsPos[i*3+2] = (Math.random()-0.5)*8000; 
+        }
+        starsGeo.setAttribute('position', new THREE.BufferAttribute(starsPos, 3));
+        const starsMat = new THREE.PointsMaterial({color: 0xffffff, size: 2, transparent:true, opacity:0.6});
+        const starField = new THREE.Points(starsGeo, starsMat);
+        scene.add(starField);
+
+        // --- MAIN PARTICLES ---
+        const universeGroup = new THREE.Group();
+        scene.add(universeGroup);
+        const geometry = new THREE.BufferGeometry();
+        const positions = new Float32Array(PARTICLE_COUNT * 3);
+        const colors = new Float32Array(PARTICLE_COUNT * 3);
+        const orbitData = new Float32Array(PARTICLE_COUNT * 2);
+        
+        const targets = { 
+            solar:[], saturn:[], blackhole:[], sun:[], galaxy:[], warp:[], 
+            mandala: new Float32Array(PARTICLE_COUNT*3), // MYSTIC MANDALA
+            atom: new Float32Array(PARTICLE_COUNT*3) // ATOMIC CORE
+        };
+        
+        // 1. TATA SURYA
+        for (let i=0;i<PARTICLE_COUNT;i++) {
+            let x,y,z; 
+            if(i<PARTICLE_COUNT*0.06){const r=Math.random()*60,th=Math.random()*Math.PI*2,ph=Math.acos(2*Math.random()-1);x=r*Math.sin(ph)*Math.cos(th);y=r*Math.sin(ph)*Math.sin(th);z=r*Math.cos(ph);}
+            else{const p=Math.random();let d,a=Math.random()*Math.PI*2;if(p<0.2)d=120+Math.random()*30;else if(p<0.4)d=220+Math.random()*50;else if(p<0.7)d=380+Math.random()*100;else d=650+Math.random()*250;x=Math.cos(a)*d;z=Math.sin(a)*d;y=(Math.random()-0.5)*(d*0.12);}
+            targets.solar.push(x,y,z);
+            positions[i*3]=(Math.random()-0.5)*4000; positions[i*3+1]=(Math.random()-0.5)*4000; positions[i*3+2]=(Math.random()-0.5)*4000;
+            colors[i*3]=1; colors[i*3+1]=1; colors[i*3+2]=1;
+        }
+
+        // 2. SATURNUS
+        for (let i=0;i<PARTICLE_COUNT;i++) { let x,y,z; if(i<PARTICLE_COUNT*0.3){const r=100,th=Math.random()*Math.PI*2,ph=Math.acos(2*Math.random()-1);x=r*Math.sin(ph)*Math.cos(th);y=r*Math.sin(ph)*Math.sin(th);z=r*Math.cos(ph);}else{const a=Math.random()*Math.PI*2,r=130+Math.random()*150;x=Math.cos(a)*r;z=Math.sin(a)*r;y=(Math.random()-0.5)*2.5;const t=0.4,ty=y*Math.cos(t)-z*Math.sin(t),tz=y*Math.sin(t)+z*Math.cos(t);y=ty;z=tz;} targets.saturn.push(x,y,z); }
+
+        // 3. BLACK HOLE
+        for (let i=0;i<PARTICLE_COUNT;i++) {
+            let x,y,z,r,angle; const EH=80;
+            if (i < PARTICLE_COUNT*0.04) { r=EH+Math.random()*4; angle=Math.random()*Math.PI*2; x=Math.cos(angle)*r; z=Math.sin(angle)*r; y=(Math.random()-0.5)*1.5; }
+            else if (i < PARTICLE_COUNT*0.54) { const bias=Math.pow(Math.random(),2); r=EH+4+bias*450; angle=Math.random()*Math.PI*2; x=Math.cos(angle)*r; z=Math.sin(angle)*r; y=(Math.random()-0.5)*(r*0.06); }
+            else { angle=Math.random()*Math.PI*2; r=EH*(1.1+Math.pow(Math.random(),1.5)); x=Math.cos(angle)*r; y=Math.sin(angle)*r*1.4; const bend=Math.pow(Math.abs(y)/r,2); z=25+bend*180+(Math.random()-0.5)*40; }
+            targets.blackhole.push(x,y,z);
+            orbitData[i*2] = Math.sqrt(x*x + z*z); orbitData[i*2+1] = Math.atan2(z, x);
+        }
+
+        // 4. MATAHARI
+        for (let i=0;i<PARTICLE_COUNT;i++) { const c=Math.random()<0.5;const bR=c?Math.random()*150:150+Math.random()*120;const th=Math.random()*Math.PI*2,ph=Math.acos(2*Math.random()-1);const n=(Math.sin(th*10+i)+Math.cos(ph*10+i))*(c?8:40);const r=bR+n;targets.sun.push(r*Math.sin(ph)*Math.cos(th),r*Math.sin(ph)*Math.sin(th),r*Math.cos(ph)); }
+
+        // 5. GALAKSI SPIRAL
+        for (let i=0;i<PARTICLE_COUNT;i++) { let x,y,z; if(i<PARTICLE_COUNT*0.2){const r=Math.random()*120;const th=Math.random()*Math.PI*2,ph=Math.acos(2*Math.random()-1);x=r*Math.sin(ph)*Math.cos(th);y=r*Math.sin(ph)*Math.sin(th)*0.7;z=r*Math.cos(ph);}else{const arms=5,idx=i%arms,bias=Math.pow(Math.random(),0.6),rad=120+bias*600,ba=(idx/arms)*Math.PI*2,sa=Math.log(rad/120)*5,spread=(Math.random()-0.5)*(0.6-bias*0.4),ang=ba+sa+spread;x=Math.cos(ang)*rad;z=Math.sin(ang)*rad;y=(Math.random()-0.5)*(120*(1-bias)+30)+Math.sin(rad*0.03+ang*3)*20;} targets.galaxy.push(x,y,z); }
+
+        // 6. WARP DRIVE
+        for (let i=0;i<PARTICLE_COUNT;i++) { const a=Math.random()*Math.PI*2, r=50+Math.pow(Math.random(),3)*900; targets.warp.push(Math.cos(a)*r, Math.sin(a)*r, 0); }
+
+        // --- FUNGSI MANDALA (UPDATED: LEBIH KEREN) ---
+        function updateMandala(t) {
+            const arr = targets.mandala;
+            const rings = 8;
+            for(let i=0; i<PARTICLE_COUNT; i++) {
+                const ringIdx = i % rings;
+                const pointsPerRing = PARTICLE_COUNT / rings;
+                const pIdx = Math.floor(i / rings);
+                
+                const baseR = 80 + ringIdx * 60; // Jarak antar ring
+                
+                // Rotasi berlawanan
+                const direction = ringIdx % 2 === 0 ? 1 : -1;
+                const speed = (rings - ringIdx) * 0.25; 
+                const angle = (pIdx / pointsPerRing) * Math.PI * 2 + t * direction * speed;
+                
+                // Geometri Sacred
+                const segments = 3 + ringIdx; 
+                const segmentAngle = (Math.PI * 2) / segments;
+                const localAngle = angle % segmentAngle;
+                const rShape = baseR / Math.cos(localAngle - segmentAngle/2);
+                
+                arr[i*3] = Math.cos(angle) * rShape;
+                arr[i*3+1] = Math.sin(angle) * rShape;
+                arr[i*3+2] = Math.sin(angle * 5 + t) * 20; // Efek gelombang Z
+            }
+        }
+
+        // --- FUNGSI ATOM ---
+        function updateAtom(t) {
+            const arr = targets.atom;
+            for(let i=0; i<PARTICLE_COUNT; i++) {
+                if (i < PARTICLE_COUNT * 0.2) { // Nucleus
+                    const r = Math.random()*55; const th=Math.random()*Math.PI*2; const ph=Math.acos(2*Math.random()-1);
+                    const pulse = 1 + Math.sin(t*6)*0.1;
+                    arr[i*3] = r*Math.sin(ph)*Math.cos(th)*pulse;
+                    arr[i*3+1] = r*Math.sin(ph)*Math.sin(th)*pulse;
+                    arr[i*3+2] = r*Math.cos(ph)*pulse;
+                } else { // Electrons
+                    const shell = Math.floor((i - PARTICLE_COUNT*0.2) / 5000) % 3;
+                    const rBase = 220 + shell * 130;
+                    const speed = 2.5 + shell * 0.8;
+                    const angle = i * 0.01 + t * speed;
+                    let x = Math.cos(angle) * rBase;
+                    let y = Math.sin(angle) * rBase;
+                    let z = 0;
+                    if(shell===0){} 
+                    else if(shell===1) { let ty=y; y=y*Math.cos(1.57)-z*Math.sin(1.57); z=ty*Math.sin(1.57)+z*Math.cos(1.57); }
+                    else { let ty=y; y=y*Math.cos(0.8)-z*Math.sin(0.8); z=ty*Math.sin(0.8)+z*Math.cos(0.8); let tx=x; x=x*Math.cos(0.8)-z*Math.sin(0.8); z=tx*Math.sin(0.8)+z*Math.cos(0.8); }
+                    arr[i*3] = x; arr[i*3+1] = y; arr[i*3+2] = z;
+                }
+            }
+        }
+
+        // INIT THREE.JS
+        geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+        geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+        const material = new THREE.PointsMaterial({ size: 3.5, vertexColors: true, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.9 });
+        const particleSystem = new THREE.Points(geometry, material);
+        universeGroup.add(particleSystem);
+
+        // --- MOUSE INTERACTION ---
+        document.addEventListener('mousemove', (e) => {
+            mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
+            mouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
+        });
+
+        // --- MEDIAPIPE ---
+        const videoEl=document.getElementById('input-video'), statusTx=document.getElementById('status-pill');
+        const hands=new Hands({locateFile:(file)=>`https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`});
+        hands.setOptions({maxNumHands:1,modelComplexity:1,minDetectionConfidence:0.6,minTrackingConfidence:0.6});
+        hands.onResults(onResults);
+        const cameraUtils=new Camera(videoEl,{onFrame:async()=>{await hands.send({image:videoEl});},width:320,height:240});
+        cameraUtils.start();
+
+        function onResults(results) {
+            if (results.multiHandLandmarks&&results.multiHandLandmarks.length>0) {
+                const lm=results.multiHandLandmarks[0];
+                const wrist=lm[0], middle=lm[9];
+                
+                targetRot.x=(middle.y-0.5)*2.0; targetRot.y=(middle.x-0.5)*2.0;
+                targetPos.x=(middle.x-0.5)*-500; targetPos.y=(middle.y-0.5)*-400;
+                const size=Math.hypot(middle.x-wrist.x,middle.y-wrist.y);
+                targetScale=Math.max(0.4,Math.min(2.0,0.2+size*7));
+
+                const isUp=(t,p)=>Math.hypot(lm[t].x-lm[0].x,lm[t].y-lm[0].y)>Math.hypot(lm[p].x-lm[0].x,lm[p].y-lm[0].y)*1.1;
+                const i=isUp(8,6),m=isUp(12,10),r=isUp(16,14),p=isUp(20,18);
+                const thumb=isUp(4,2); 
+                const index=lm[8]; 
+                const distOK = Math.hypot(index.x-lm[4].x, index.y-lm[4].y);
+                const isOK = distOK < 0.05;
+
+                // --- GESTURE LOGIC ---
+                // 1. MYSTIC MANDALA (OK SIGN)
+                if (isOK) { 
+                    currentShape='mandala'; statusTx.innerText="MYSTIC MANDALA"; statusTx.style.color="#00ff88"; 
+                }
+                // 2. ATOMIC CORE (3 Jari: Telunjuk, Tengah, Manis)
+                else if (i && m && r && !p) {
+                    currentShape='atom'; statusTx.innerText="ATOMIC CORE"; statusTx.style.color="#0088ff";
+                }
+                // 3. WARP (Metal)
+                else if(i&&!m&&!r&&p){currentShape='warp';statusTx.innerText="WARP DRIVE";statusTx.style.color="#00ffff";}
+                // 4. SATURN (Kepal)
+                else if(!i&&!m&&!r&&!p){currentShape='saturn';statusTx.innerText="SATURNUS";statusTx.style.color="#d2b48c";}
+                // 5. BLACK HOLE (1 Jari)
+                else if(i&&!m&&!r&&!p){currentShape='blackhole';statusTx.innerText="BLACK HOLE";statusTx.style.color="#ff6600";}
+                // 6. GALAXY (2 Jari)
+                else if(i&&m&&!r&&!p){currentShape='galaxy';statusTx.innerText="GALAXY";statusTx.style.color="#aa00ff";}
+                // 7. SUN (Buka)
+                else if(i&&m&&r&&p){currentShape='sun';statusTx.innerText="MATAHARI";statusTx.style.color="#ffaa00";}
+                else { currentShape='solar'; statusTx.innerText="TATA SURYA"; statusTx.style.color="#00e5ff"; }
+
+            } else { statusTx.innerText="TATA SURYA";statusTx.style.color="#00e5ff";currentShape='solar';targetScale=0.8;targetRot.x=0;targetRot.y=0;targetPos.x=0;targetPos.y=0;}
+        }
+
+        // --- ANIMASI ---
+        function animate() {
+            requestAnimationFrame(animate); time+=0.01;
+
+            const starPos = starField.geometry.attributes.position.array;
+            for(let i=0; i<4000; i++) {
+                starPos[i*3+2] += 5; if(starPos[i*3+2] > 2000) starPos[i*3+2] = -6000;
+            }
+            starField.geometry.attributes.position.needsUpdate = true;
+
+            if(currentShape==='mandala') updateMandala(time);
+            if(currentShape==='atom') updateAtom(time); 
+            if(currentShape==='warp') {
+                const arr = targets.warp;
+                for(let i=0; i<PARTICLE_COUNT; i++) arr[i*3+2] = 2000 - ((time*4000 + i) % 4000);
+            }
+
+            universeGroup.rotation.x+=(targetRot.x-universeGroup.rotation.x)*TRANSITION_SPEED;
+            universeGroup.rotation.y+=(targetRot.y-universeGroup.rotation.y)*TRANSITION_SPEED;
+            universeGroup.position.x+=(targetPos.x-universeGroup.position.x)*TRANSITION_SPEED;
+            universeGroup.position.y+=(targetPos.y-universeGroup.position.y)*TRANSITION_SPEED;
+            
+            const s=universeGroup.scale.x+(targetScale-universeGroup.scale.x)*TRANSITION_SPEED;
+            universeGroup.scale.set(s,s,s);
+
+            const pos=geometry.attributes.position.array;
+            const col=geometry.attributes.color.array;
+            const tPos=(currentShape==='mandala'?targets.mandala:(currentShape==='warp'?targets.warp:(currentShape==='atom'?targets.atom:targets[currentShape])));
+
+            if(currentShape==='blackhole') particleSystem.rotation.z*=0.9;
+            else if(currentShape==='galaxy') particleSystem.rotation.y-=0.003;
+            else if(currentShape==='mandala') particleSystem.rotation.z=Math.sin(time)*0.1;
+            else if(currentShape==='atom') particleSystem.rotation.y+=0.002;
+            else particleSystem.rotation.y+=0.002;
+
+            for(let i=0; i<PARTICLE_COUNT; i++) {
+                const ix=i*3, iy=i*3+1, iz=i*3+2;
+                let tx=tPos[ix], ty=tPos[iy], tz=tPos[iz];
+
+                if(currentShape==='blackhole') {
+                    const r=orbitData[i*2], ang=orbitData[i*2+1], spd=time*(6000/(r+20)); const cA=ang+spd;
+                    if(r<600 && Math.abs(tPos[iz])<100) { tx=Math.cos(cA)*r; tz=Math.sin(cA)*r; ty+=Math.sin(cA*3)*2; }
+                }
+
+                const p = new THREE.Vector3(pos[ix], pos[iy], pos[iz]); p.applyMatrix4(universeGroup.matrixWorld);
+                const dx=p.x-mouse.x*1000, dy=p.y-mouse.y*800, dist=Math.sqrt(dx*dx+dy*dy);
+                if(dist<150){const f=(150-dist)*0.5; tx+=(dx/dist)*f; ty+=(dy/dist)*f;}
+
+                pos[ix]+=(tx-pos[ix])*TRANSITION_SPEED;
+                pos[iy]+=(ty-pos[iy])*TRANSITION_SPEED;
+                pos[iz]+=(tz-pos[iz])*TRANSITION_SPEED;
+
+                // COLORS
+                let tr,tg,tb; const d=Math.sqrt(pos[ix]**2+pos[iz]**2);
+                if(currentShape==='solar'){if(i<PARTICLE_COUNT*0.06){tr=1;tg=0.9;tb=0.3;}else if(d<140){tr=0.7;tg=0.7;tb=0.7;}else if(d<250){tr=0;tg=0.6;tb=1;}else if(d<450){tr=1;tg=0.6;tb=0.2;}else{tr=0.5;tg=0.4;tb=0.8;}}
+                else if(currentShape==='blackhole'){if(d<85){tr=0;tg=0;tb=0;}else{const n=Math.min(1,(d-85)/500);const f=1-Math.min(1,Math.abs(pos[iy])/60);const flick=0.9+Math.sin(time*10+pos[ix])*0.1; tr=flick; tg=(0.8-n*0.7)*f*flick; tb=(0.3-n*0.3)*f*flick;}}
+                else if(currentShape==='galaxy'){if(d<130){tr=1;tg=0.9;tb=0.7;}else{const n=Math.sin(pos[ix]*0.01+pos[iz]*0.02); if(n>0.5){tr=0.1;tg=0.05;tb=0.1;}else{const df=d/800;tr=0.4+df*0.4;tg=0.1+df*0.2;tb=1-df*0.3;}}}
+                else if(currentShape==='warp'){const cd=Math.sqrt(pos[ix]**2+pos[iy]**2); const b=1-Math.min(1,cd/900); tr=0.5*b; tg=0.9*b; tb=1*b; if(pos[iz]>1500){tr=0;tg=0;tb=0;}}
+                else if(currentShape==='mandala'){
+                    const ringID = Math.floor((Math.sqrt(pos[ix]**2+pos[iy]**2)-100)/60);
+                    if(ringID % 2 === 0) { tr=0; tg=1; tb=0.5; } else { tr=1; tg=0.8; tb=0; }
+                }
+                else if(currentShape==='atom'){
+                    if(i < PARTICLE_COUNT * 0.2) { tr=1; tg=0.2; tb=0.6; } // Pink Core
+                    else { tr=0; tg=0.8; tb=1; } // Blue Electrons
+                }
+                else{const h=1-Math.min(1,Math.sqrt(pos[ix]**2+pos[iy]**2+pos[iz]**2)/300);tr=1;tg=h*0.6;tb=h*0.1;}
+
+                col[ix]+=(tr-col[ix])*TRANSITION_SPEED;col[iy]+=(tg-col[iy])*TRANSITION_SPEED;col[iz]+=(tb-col[iz])*TRANSITION_SPEED;
+            }
+            geometry.attributes.position.needsUpdate=true;
+            geometry.attributes.color.needsUpdate=true;
+            renderer.render(scene, camera);
+        }
+
+        window.addEventListener('resize',()=>{camera.aspect=window.innerWidth/window.innerHeight;camera.updateProjectionMatrix();renderer.setSize(window.innerWidth,window.innerHeight);});
+        animate();
+    </script>
+</body>
+</html>
